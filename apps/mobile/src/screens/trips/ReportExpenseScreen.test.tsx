@@ -66,8 +66,8 @@ function makeTrip(overrides: Partial<Trip> = {}): Trip {
     id: 'trip-1',
     name: 'Coastal weekend',
     description: null,
-    startDate: '2026-12-01T00:00:00.000Z',
-    endDate: '2026-12-05T00:00:00.000Z',
+    startDate: '2030-12-01T00:00:00.000Z',
+    endDate: '2030-12-05T00:00:00.000Z',
     baseCurrency: 'INR',
     status: 'ACTIVE',
     joinCode: 'ABCD2345',
@@ -302,6 +302,19 @@ describe('Report expense screen', () => {
 
     const submit = screen.getByTestId('report-expense-submit');
     expect(submit.props.accessibilityState).toMatchObject({ disabled: true });
+  });
+
+  it('blocks new reports after the assigned end date is over', async () => {
+    renderScreen(
+      makeTrip({
+        status: 'ACTIVE',
+        startDate: '2020-01-01T00:00:00.000Z',
+        endDate: '2020-01-05T00:00:00.000Z',
+      }),
+    );
+    await screen.findByText('This trip is no longer active, so new payments cannot be recorded.');
+
+    expect(screen.getByTestId('report-expense-submit').props.accessibilityState).toMatchObject({ disabled: true });
   });
 
   it('blocks viewers from reporting anything', async () => {

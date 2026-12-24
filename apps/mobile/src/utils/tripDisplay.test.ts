@@ -4,6 +4,8 @@ import {
   formatTimestampDate,
   formatTripDate,
   formatTripDateRange,
+  formatTripStatus,
+  getEffectiveTripStatus,
   groupTrips,
 } from './tripDisplay';
 
@@ -102,6 +104,17 @@ describe('trip display helpers', () => {
 
   it('counts only active members', () => {
     expect(countActiveMembers(makeTrip())).toBe(2);
+  });
+
+  it('shows a trip whose assigned end date is over as closed', () => {
+    const ended = makeTrip({ status: 'ACTIVE', endDate: '2026-11-15T00:00:00.000Z' });
+    const endsToday = makeTrip({ status: 'ACTIVE', endDate: '2026-11-16T00:00:00.000Z' });
+
+    expect(getEffectiveTripStatus(ended, now)).toBe('TRIP_CLOSED');
+    expect(formatTripStatus(getEffectiveTripStatus(ended, now))).toBe('CLOSED');
+    expect(getEffectiveTripStatus(endsToday, now)).toBe('ACTIVE');
+    expect(getEffectiveTripStatus(makeTrip({ status: 'FULLY_SETTLED', endDate: '2020-01-05' }), now))
+      .toBe('FULLY_SETTLED');
   });
 
   it('groups completed trips by status and past end date', () => {

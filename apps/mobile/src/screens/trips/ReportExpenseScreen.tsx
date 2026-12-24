@@ -25,6 +25,7 @@ import type { ExpensePaymentMethod, ExpensePurpose } from '../../types/trips';
 import { describeApiError } from '../../utils/apiError';
 import { currencySymbol, formatMinor, parseMoneyToMinor } from '../../utils/money';
 import { parseAmountInput } from '../../utils/tripForm';
+import { getEffectiveTripStatus } from '../../utils/tripDisplay';
 
 type Props = NativeStackScreenProps<AppStackParamList, 'ReportExpense'>;
 
@@ -55,7 +56,7 @@ export default function ReportExpenseScreen({ navigation, route }: Props) {
   const perHeadMinor = Math.floor(amountMinor / shareCount);
   const cashManagerId = trip?.cashManagerUserId ?? null;
   const isCashManager = Boolean(user?.id && cashManagerId === user.id);
-  const tripIsActive = !trip || trip.status === 'ACTIVE';
+  const tripIsActive = !trip || getEffectiveTripStatus(trip) === 'ACTIVE';
   const currentMember = trip?.members.find((member) => member.userId === user?.id);
   const roleCanReport =
     !trip ||
@@ -320,7 +321,7 @@ export default function ReportExpenseScreen({ navigation, route }: Props) {
             testID="report-expense-submit"
           />
           <Text style={styles.footer}>
-            Only you can report your own payments. Totals are recalculated by the Updated app with version server.
+            Only you can report your own payments. Totals are recalculated by the TRIPLEDGER server.
           </Text>
         </ScrollView>
       </KeyboardAvoidingView>

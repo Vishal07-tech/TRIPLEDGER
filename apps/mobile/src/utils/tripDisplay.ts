@@ -86,7 +86,26 @@ export function countActiveMembers(trip: Pick<Trip, 'members'>): number {
 }
 
 export function formatTripStatus(status: TripStatus): string {
+  if (status === 'TRIP_CLOSED') return 'CLOSED';
   return status.split('_').join(' ');
+}
+
+/** True once the trip's assigned end date is before the device's today. */
+export function isTripEnded(trip: Pick<Trip, 'endDate'>, now: Date = new Date()): boolean {
+  const endKey = parseCalendarDate(trip.endDate)?.key;
+  return Boolean(endKey && endKey < localDateKey(now));
+}
+
+/**
+ * A trip whose assigned end date has passed is shown as closed even if the
+ * stored status was still left on an active workflow value by the server.
+ */
+export function getEffectiveTripStatus(
+  trip: Pick<Trip, 'status' | 'endDate'>,
+  now: Date = new Date(),
+): TripStatus {
+  if (trip.status === 'TRIP_CLOSED' || trip.status === 'FULLY_SETTLED') return trip.status;
+  return isTripEnded(trip, now) ? 'TRIP_CLOSED' : trip.status;
 }
 
 /**

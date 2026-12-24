@@ -90,8 +90,8 @@ function makeTrip(overrides: Partial<Trip> = {}): Trip {
     id: 'trip-1',
     name: 'Coastal weekend',
     description: 'A short trip with friends.',
-    startDate: '2026-12-01T00:00:00.000Z',
-    endDate: '2026-12-05T00:00:00.000Z',
+    startDate: '2030-12-01T00:00:00.000Z',
+    endDate: '2030-12-05T00:00:00.000Z',
     baseCurrency: 'INR',
     status: 'ACTIVE',
     joinCode: 'ABCD2345',
@@ -240,7 +240,7 @@ describe('Trip detail screen', () => {
     expect(screen.getByText('A short trip with friends.')).toBeTruthy();
     expect(screen.getByText('Members')).toBeTruthy();
     expect(screen.getByText('1 active member')).toBeTruthy();
-    expect(within(screen.getByTestId('trip-detail-dates')).getByText('1 Dec 2026 – 5 Dec 2026')).toBeTruthy();
+    expect(within(screen.getByTestId('trip-detail-dates')).getByText('1 Dec 2030 – 5 Dec 2030')).toBeTruthy();
     expect(within(screen.getByTestId('trip-detail-currency')).getByText('INR')).toBeTruthy();
   });
 
@@ -708,6 +708,23 @@ describe('Trip detail screen', () => {
       tripId: 'trip-1',
       tripName: 'Coastal weekend',
     });
+  });
+
+  it('shows CLOSED and blocks reporting once the assigned end date is over', async () => {
+    mockedGetTrip.mockResolvedValue(
+      makeTrip({
+        status: 'ACTIVE',
+        startDate: '2020-01-01T00:00:00.000Z',
+        endDate: '2020-01-05T00:00:00.000Z',
+      }),
+    );
+
+    renderScreen();
+
+    expect(await screen.findByText('CLOSED')).toBeTruthy();
+    expect(screen.queryByText('ACTIVE')).toBeNull();
+    expect(screen.getByText('This trip is closed because its assigned dates are over, so new payments cannot be added.')).toBeTruthy();
+    expect(screen.getByTestId('trip-report-payment').props.accessibilityState).toMatchObject({ disabled: true });
   });
 
   it('disables reporting for viewers and explains why', async () => {

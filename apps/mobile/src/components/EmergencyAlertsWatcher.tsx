@@ -5,6 +5,7 @@ import { Alert, Vibration } from 'react-native';
 import { useTrips } from '../hooks/useTrips';
 import { tripService } from '../services/api/tripService';
 import type { Trip, TripNotification } from '../types/trips';
+import { getEffectiveTripStatus } from '../utils/tripDisplay';
 
 const POLL_MS = 5_000;
 /** On first launch, only surface alerts that are recent instead of old unread rows. */
@@ -25,7 +26,7 @@ export function EmergencyAlertsWatcher() {
   tripsRef.current = trips ?? [];
   const seenRef = useRef<Set<string> | null>(null);
   const activeTripIds = (trips ?? [])
-    .filter((trip) => trip.status !== 'TRIP_CLOSED')
+    .filter((trip) => getEffectiveTripStatus(trip) !== 'TRIP_CLOSED')
     .map((trip) => trip.id)
     .sort()
     .join(',');
@@ -38,7 +39,7 @@ export function EmergencyAlertsWatcher() {
       try {
         // Older test doubles may not expose this method; skip quietly.
         if (typeof tripService.listNotifications !== 'function') return;
-        const currentTrips = tripsRef.current.filter((trip) => trip.status !== 'TRIP_CLOSED');
+        const currentTrips = tripsRef.current.filter((trip) => getEffectiveTripStatus(trip) !== 'TRIP_CLOSED');
         if (currentTrips.length === 0) return;
 
         const results = await Promise.allSettled(

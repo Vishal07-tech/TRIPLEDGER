@@ -2,7 +2,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { colors, radius, spacing } from '../../../theme/tokens';
 import type { Trip, TripStatus } from '../../../types/trips';
-import { countActiveMembers, formatTripDateRange, formatTripStatus } from '../../../utils/tripDisplay';
+import { countActiveMembers, formatTripDateRange, formatTripStatus, getEffectiveTripStatus } from '../../../utils/tripDisplay';
 
 type Props = {
   trip: Trip;
@@ -18,7 +18,8 @@ function statusColor(status: TripStatus): string {
 export function TripCard({ trip, onPress }: Props) {
   const memberCount = countActiveMembers(trip);
   const dateRange = formatTripDateRange(trip.startDate, trip.endDate);
-  const status = formatTripStatus(trip.status);
+  const effectiveStatus = getEffectiveTripStatus(trip);
+  const status = formatTripStatus(effectiveStatus);
   const memberLabel = `${memberCount} active ${memberCount === 1 ? 'member' : 'members'}`;
 
   return (
@@ -33,7 +34,7 @@ export function TripCard({ trip, onPress }: Props) {
       <View style={styles.headerRow}>
         <Text numberOfLines={2} style={styles.name}>{trip.name}</Text>
         <View style={styles.statusPill}>
-          <View style={[styles.statusDot, { backgroundColor: statusColor(trip.status) }]} />
+          <View style={[styles.statusDot, { backgroundColor: statusColor(effectiveStatus) }]} />
           <Text style={styles.statusText}>{status}</Text>
         </View>
       </View>

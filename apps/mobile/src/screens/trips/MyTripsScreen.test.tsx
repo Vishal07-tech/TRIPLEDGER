@@ -50,8 +50,8 @@ function makeTrip(overrides: Partial<Trip> = {}): Trip {
     id: 'trip-1',
     name: 'Coastal weekend',
     description: 'A short trip with friends.',
-    startDate: '2026-12-01T00:00:00.000Z',
-    endDate: '2026-12-05T00:00:00.000Z',
+    startDate: '2030-12-01T00:00:00.000Z',
+    endDate: '2030-12-05T00:00:00.000Z',
     baseCurrency: 'INR',
     status: 'ACTIVE',
     joinCode: 'ABCD2345',
@@ -106,7 +106,7 @@ describe('My Trips screen', () => {
     renderScreen();
 
     expect(await screen.findByText('Coastal weekend')).toBeTruthy();
-    expect(screen.getByText('1 Dec 2026 – 5 Dec 2026')).toBeTruthy();
+    expect(screen.getByText('1 Dec 2030 – 5 Dec 2030')).toBeTruthy();
     expect(screen.getByText('INR')).toBeTruthy();
     expect(screen.getByText('ACTIVE')).toBeTruthy();
     expect(screen.getByText('2 active members')).toBeTruthy();
@@ -144,6 +144,22 @@ describe('My Trips screen', () => {
     expect(screen.getByText('Completed trips')).toBeTruthy();
     expect(screen.getByText('Future trip')).toBeTruthy();
     expect(screen.getByText('Past trip')).toBeTruthy();
+  });
+
+  it('labels a trip whose assigned end date is over as CLOSED', async () => {
+    mockedListTrips.mockResolvedValue([
+      makeTrip({
+        name: 'Expired trip',
+        status: 'ACTIVE',
+        startDate: '2020-01-01T00:00:00.000Z',
+        endDate: '2020-01-05T00:00:00.000Z',
+      }),
+    ]);
+
+    renderScreen();
+
+    expect(await screen.findByText('CLOSED')).toBeTruthy();
+    expect(screen.queryByText('ACTIVE')).toBeNull();
   });
 
   it('omits empty sections', async () => {
@@ -242,7 +258,7 @@ describe('My Trips screen', () => {
     const card = await screen.findByTestId('trip-card-trip-1');
     expect(card.props.accessibilityRole).toBe('button');
     expect(card.props.accessibilityLabel).toBe(
-      'Coastal weekend. 1 Dec 2026 – 5 Dec 2026. INR. ACTIVE. 2 active members.',
+      'Coastal weekend. 1 Dec 2030 – 5 Dec 2030. INR. ACTIVE. 2 active members.',
     );
   });
 

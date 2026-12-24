@@ -30,6 +30,7 @@ import {
   formatTimestampDate,
   formatTripDateRange,
   formatTripStatus,
+  getEffectiveTripStatus,
 } from '../../utils/tripDisplay';
 import { formatJoinCode } from '../../utils/tripForm';
 import { TripMemberRow } from './components/TripMemberRow';
@@ -150,6 +151,8 @@ function TripContent({
   const cashManagerLabel = trip.cashManagerUserId
     ? cashManager?.user.fullName ?? 'Unknown member'
     : 'Not assigned';
+  const effectiveStatus = getEffectiveTripStatus(trip);
+  const closedBecauseDatesAreOver = trip.status !== 'TRIP_CLOSED' && effectiveStatus === 'TRIP_CLOSED';
 
   const nameByUserId = useMemo(
     () => new Map(trip.members.map((member) => [member.userId, member.user.fullName])),
@@ -215,8 +218,10 @@ function TripContent({
       ? 'Viewers can read this trip but cannot report payments.'
       : !canReport && trip.settings?.allowMemberExpenseEdit === false
         ? 'The owner has turned off member expense reporting for this trip.'
-        : trip.status !== 'ACTIVE'
-          ? 'This trip is no longer active, so new payments cannot be added.'
+        : effectiveStatus !== 'ACTIVE'
+          ? closedBecauseDatesAreOver
+            ? 'This trip is closed because its assigned dates are over, so new payments cannot be added.'
+            : 'This trip is no longer active, so new payments cannot be added.'
           : '';
 
   async function shareCode() {
@@ -224,10 +229,10 @@ function TripContent({
     try {
       await Share.share({
         message:
-          `Join my trip “${trip.name}” on Updated app with version.\n\n` +
+          `Join my trip “${trip.name}” on TRIPLEDGER.\n\n` +
           `Trip code: ${joinCode}\n\n` +
-          'Open Updated app with version, choose “Join a Trip”, and enter this code.',
-        title: 'Updated app with version trip code',
+          'Open TRIPLEDGER, choose “Join a Trip”, and enter this code.',
+        title: 'TRIPLEDGER trip code',
       });
     } catch {
       // Sharing is optional; the code is visible on screen.
@@ -251,8 +256,8 @@ function TripContent({
     >
       <View style={styles.statusRow}>
         <View style={styles.statusPill}>
-          <View style={[styles.statusDot, { backgroundColor: statusColor(trip.status) }]} />
-          <Text style={styles.statusText}>{formatTripStatus(trip.status)}</Text>
+          <View style={[styles.statusDot, { backgroundColor: statusColor(effectiveStatus) }]} />
+          <Text style={styles.statusText}>{formatTripStatus(effectiveStatus)}</Text>
         </View>
         <Text style={styles.dateRange}>{formatTripDateRange(trip.startDate, trip.endDate)}</Text>
       </View>
@@ -298,11 +303,11 @@ function TripContent({
       <View style={styles.actions}>
         <PrimaryButton
           accessibilityHint={
-            canReport && trip.status === 'ACTIVE'
+            canReport && effectiveStatus === 'ACTIVE'
               ? 'Opens the report a payment form'
               : 'Reporting is unavailable for your role or this trip'
           }
-          disabled={!canReport || trip.status !== 'ACTIVE'}
+          disabled={!canReport || effectiveStatus !== 'ACTIVE'}
           label="Report a payment"
           onPress={onReport}
           testID="trip-report-payment"

@@ -58,7 +58,7 @@ export default function LoginScreen({ navigation }: Props) {
         />
         <PrimaryButton label="Sign in" testID="login-submit" onPress={() => void submit()} loading={auth.isSubmitting} />
         <View style={styles.footerRow}>
-          <Text style={styles.footerText}>New to Updated app with version?</Text>
+          <Text style={styles.footerText}>New to TRIPLEDGER?</Text>
           <Pressable accessibilityRole="button" onPress={() => { auth.clearFeedback(); navigation.navigate('Register'); }} hitSlop={8}>
             <Text style={styles.link}>Create an account</Text>
           </Pressable>

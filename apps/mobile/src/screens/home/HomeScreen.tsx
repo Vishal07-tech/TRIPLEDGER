@@ -16,6 +16,7 @@ import { hasSeenOnboarding, markOnboardingSeen } from '../../services/storage/on
 import { colors, radius, shadow, spacing } from '../../theme/tokens';
 import type { AppStackParamList } from '../../types/auth';
 import type { Trip } from '../../types/trips';
+import { getEffectiveTripStatus } from '../../utils/tripDisplay';
 import { TripCard } from '../trips/components/TripCard';
 
 type Props = NativeStackScreenProps<AppStackParamList, 'Home'>;
@@ -77,13 +78,14 @@ export default function HomeScreen({ navigation }: Props) {
     () => [...(data ?? [])].sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')),
     [data],
   );
-  const activeCount = trips.filter((trip) => !COMPLETED.includes(trip.status)).length;
+  const activeTrips = trips.filter((trip) => !COMPLETED.includes(getEffectiveTripStatus(trip)));
+  const activeCount = activeTrips.length;
   const travelerCount = new Set(
     trips.flatMap((trip) => trip.members.filter((member) => member.isActive).map((member) => member.userId)),
   ).size;
   const recentTrips = trips.slice(0, 3);
   const firstName = (user?.fullName || 'traveler').split(' ')[0];
-  const liveTrip = trips.find((trip) => !COMPLETED.includes(trip.status)) ?? trips[0];
+  const liveTrip = activeTrips[0] ?? trips[0];
 
   function openLiveLocation() {
     if (!liveTrip) return;
@@ -174,12 +176,12 @@ export default function HomeScreen({ navigation }: Props) {
         <View style={styles.header}>
           <View style={styles.brandRow}>
             <Image
-              accessibilityLabel="Updated app with version logo"
+              accessibilityLabel="TRIPLEDGER logo"
               source={require('../../../assets/icon.png')}
               style={styles.brandLogo}
             />
             <View>
-              <Text style={styles.brand}>Updated app with version</Text>
+              <Text style={styles.brand}>TRIPLEDGER</Text>
               <Text style={styles.kicker}>TRAVEL TOGETHER</Text>
             </View>
           </View>

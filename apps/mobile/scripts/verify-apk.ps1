@@ -30,10 +30,10 @@ $label = ($badging | Select-String "application-label:" | Select-Object -First 1
 $package = ($badging | Select-String "^package: name=" | Select-Object -First 1).Line
 $sdk = ($badging | Select-String "sdkVersion:|targetSdkVersion:" | ForEach-Object { $_.Line.Trim() }) -join '; '
 
-Check 'Label is Updated app with version' ($label -match "Updated app with version") $label
+Check 'Label is TRIPLEDGER' ($label -match "TRIPLEDGER") $label
 Check 'Package id kept' ($package -match "com\.tripledger\.mobile") $package
-Check 'Version bumped to 1.1.0' ($badging -join "`n" -match "versionName='1\.1\.0'") ''
-Check 'Version code bumped to 2' ($badging -join "`n" -match "versionCode='2'") ''
+Check 'Version bumped to 1.1.1' ($badging -join "`n" -match "versionName='1\.1\.1'") ''
+Check 'Version code bumped to 3' ($badging -join "`n" -match "versionCode='3'") ''
 Write-Host "SDK: $sdk"
 Write-Host ''
 
@@ -83,9 +83,10 @@ try {
   Check 'Bundle contains SOS flow' ($bundle.Contains('Send an SOS to this trip?')) ''
   Check 'Bundle contains distance alerts' ($bundle.Contains('Distance alerts')) ''
   Check 'Bundle contains lost-phone flow' ($bundle.Contains('Lost phone')) ''
-  Check 'Bundle has new app name' ($bundle.Contains('Updated app with version')) ''
+  Check 'Bundle has new app name' ($bundle.Contains('TRIPLEDGER') -and -not $bundle.Contains('Updated app with version')) ''
   Check 'Bundle shows all transactions publicly' ($bundle.Contains('All transactions')) ''
   Check 'Bundle shows private total spent' ($bundle.Contains('Only you can see this total')) ''
+  Check 'Bundle closes trips after their assigned dates' ($bundle.Contains('This trip is closed because its assigned dates are over')) ''
   Check 'Bundle shows SOS and lost-phone alerts' ($bundle.Contains('SOS_ALERT')) ''
   Check 'No LAN IP baked in' (-not ($bundle -match 'https?://(192\.168|10\.|172\.(1[6-9]|2\d|3[01]))\.')) ''
 } finally {

@@ -2,9 +2,9 @@ const cream = '#FFF7ED';
 
 export default {
   expo: {
-    name: 'Updated app with version',
+    name: 'TRIPLEDGER',
     slug: 'tripledger-mobile',
-    version: '1.1.0',
+    version: '1.1.1',
     orientation: 'portrait',
     userInterfaceStyle: 'light',
     icon: './assets/icon.png',

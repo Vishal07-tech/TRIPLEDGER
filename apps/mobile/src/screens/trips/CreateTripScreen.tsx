@@ -52,10 +52,10 @@ function JoinCodeCard({ trip, onOpen, onHome }: { trip: Trip; onOpen: () => void
     try {
       await Share.share({
         message:
-          `Join my trip “${trip.name}” on Updated app with version.\n\n` +
+          `Join my trip “${trip.name}” on TRIPLEDGER.\n\n` +
           `Trip code: ${code}\n\n` +
-          'Open Updated app with version, choose “Join a Trip”, and enter this code.',
-        title: 'Updated app with version trip code',
+          'Open TRIPLEDGER, choose “Join a Trip”, and enter this code.',
+        title: 'TRIPLEDGER trip code',
       });
     } catch {
       // Sharing is optional; the code stays visible on screen.
