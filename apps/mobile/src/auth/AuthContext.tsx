@@ -107,7 +107,7 @@ export function AuthProvider({
   }, [queryClient, storage]);
 
   const login = useCallback((input: LoginInput) => authenticate(() => service.login(input)), [authenticate, service]);
-  const register = useCallback((input: RegisterInput) => authenticate(() => service.register(input), 'Your Sutrula Payanam account is ready.'), [authenticate, service]);
+  const register = useCallback((input: RegisterInput) => authenticate(() => service.register(input), 'Your TripLedger account is ready.'), [authenticate, service]);
 
   const logout = useCallback(async () => {
     setError('');

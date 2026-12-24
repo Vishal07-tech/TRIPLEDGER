@@ -57,7 +57,7 @@ describe('mobile API client', () => {
 
   it('normalizes network errors and timeouts', async () => {
     const networkClient = new ApiClient({ baseUrl: () => 'https://api.tripledger.test', storage: createStorage(), fetcher: jest.fn().mockRejectedValue(new Error('socket detail')) });
-    await expect(networkClient.request('/api/auth/login', { auth: 'none' })).rejects.toMatchObject({ kind: 'network', message: 'Could not reach Sutrula Payanam. Check your connection and try again.' });
+    await expect(networkClient.request('/api/auth/login', { auth: 'none' })).rejects.toMatchObject({ kind: 'network', message: 'Could not reach TripLedger. Check your connection and try again.' });
 
     const hangingFetcher: typeof fetch = (_url, init) => new Promise((_resolve, reject) => {
       init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));

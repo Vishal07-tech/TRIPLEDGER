@@ -320,7 +320,7 @@ export default function ReportExpenseScreen({ navigation, route }: Props) {
             testID="report-expense-submit"
           />
           <Text style={styles.footer}>
-            Only you can report your own payments. Totals are recalculated by the Sutrula Payanam server.
+            Only you can report your own payments. Totals are recalculated by the Updated app with version server.
           </Text>
         </ScrollView>
       </KeyboardAvoidingView>

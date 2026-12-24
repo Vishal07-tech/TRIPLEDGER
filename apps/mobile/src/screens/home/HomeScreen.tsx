@@ -128,6 +128,26 @@ export default function HomeScreen({ navigation }: Props) {
       onPress: () => navigation.navigate('MyTrips'),
     },
     {
+      key: 'sos',
+      label: 'Emergency SOS',
+      description: liveTrip
+        ? `Raise an alert with your position on ${liveTrip.name}.`
+        : 'Create or join a trip first.',
+      icon: '!',
+      testID: 'menu-sos',
+      onPress: () => (liveTrip ? openLiveLocation() : navigation.navigate('CreateTrip')),
+    },
+    {
+      key: 'lost',
+      label: 'Lost phone',
+      description: liveTrip
+        ? 'Show where a missing phone was last seen.'
+        : 'Create or join a trip first.',
+      icon: '⌕',
+      testID: 'menu-lost-phone',
+      onPress: () => (liveTrip ? openLiveLocation() : navigation.navigate('CreateTrip')),
+    },
+    {
       key: 'location',
       label: 'Live location',
       description: liveTrip
@@ -154,12 +174,12 @@ export default function HomeScreen({ navigation }: Props) {
         <View style={styles.header}>
           <View style={styles.brandRow}>
             <Image
-              accessibilityLabel="Sutrula Payanam logo"
+              accessibilityLabel="Updated app with version logo"
               source={require('../../../assets/icon.png')}
               style={styles.brandLogo}
             />
             <View>
-              <Text style={styles.brand}>SUTRULA PAYANAM</Text>
+              <Text style={styles.brand}>Updated app with version</Text>
               <Text style={styles.kicker}>TRAVEL TOGETHER</Text>
             </View>
           </View>

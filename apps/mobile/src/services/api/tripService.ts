@@ -2,11 +2,14 @@ import { apiClient, type ApiClient } from './apiClient';
 import type {
   CreateExpenseInput,
   CreateTripInput,
+  RaiseSosInput,
+  ReportLostInput,
   ShareLocationInput,
   Trip,
   TripBalances,
   TripExpense,
   TripLocations,
+  TripNotificationsPage,
 } from '../../types/trips';
 
 export class TripService {
@@ -88,8 +91,49 @@ export class TripService {
     });
   }
 
-  async stopSharingTripLocation(tripId: string): Promise<void> {
-    await this.client.request(`/api/trips/${tripId}/locations`, {
+  async stopSharingTripLocation(tripId: string, options: { keep?: boolean } = {}): Promise<void> {
+    await this.client.request(`/api/trips/${tripId}/locations${options.keep ? '?keep=true' : ''}`, {
+      method: 'DELETE',
+      auth: 'required',
+    });
+  }
+
+  async reportLostPhone(tripId: string, input: ReportLostInput = {}): Promise<void> {
+    await this.client.request(`/api/trips/${tripId}/locations/lost`, {
+      method: 'POST',
+      auth: 'required',
+      body: JSON.stringify(input),
+    });
+  }
+
+  async clearLostPhone(tripId: string, userId: string): Promise<void> {
+    await this.client.request(`/api/trips/${tripId}/locations/lost?userId=${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
+      auth: 'required',
+    });
+  }
+
+  async raiseTripSos(tripId: string, input: RaiseSosInput = {}): Promise<void> {
+    await this.client.request(`/api/trips/${tripId}/sos`, {
+      method: 'POST',
+      auth: 'required',
+      body: JSON.stringify(input),
+    });
+  }
+
+  async listNotifications(
+    tripId: string,
+    options: { limit?: number } = {},
+  ): Promise<TripNotificationsPage> {
+    const query = options.limit ? `?limit=${options.limit}` : '';
+    return this.client.request<TripNotificationsPage>(
+      `/api/trips/${tripId}/notifications${query}`,
+      { method: 'GET', auth: 'required' },
+    );
+  }
+
+  async resolveTripSos(tripId: string): Promise<void> {
+    await this.client.request(`/api/trips/${tripId}/sos`, {
       method: 'DELETE',
       auth: 'required',
     });

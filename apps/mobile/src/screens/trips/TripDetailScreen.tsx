@@ -23,6 +23,7 @@ import type { AppStackParamList } from '../../types/auth';
 import type { Trip, TripBalances, TripExpense, TripStatus } from '../../types/trips';
 import { describeApiError } from '../../utils/apiError';
 import { formatMinor, parseMoneyToMinor } from '../../utils/money';
+import { calculateMyTotalSpent } from '../../utils/expenseSpend';
 import { calculateSuggestedTransfers } from '../../utils/settlement';
 import {
   countActiveMembers,
@@ -155,13 +156,19 @@ function TripContent({
     [trip.members],
   );
 
-  const activeExpenses = expenses.filter((expense) => expense.status === 'ACTIVE');
+  // Every transaction on the trip is public to all members. Each phone works
+  // out only its own total spent, which stays private to that viewer.
+  const activeExpenses = useMemo(
+    () =>
+      expenses
+        .filter((expense) => expense.status === 'ACTIVE')
+        .sort((left, right) => Date.parse(right.date) - Date.parse(left.date)),
+    [expenses],
+  );
   const groupExpenses = activeExpenses.filter((expense) => expense.expenseType === 'GROUP');
-  const myPersonalExpenses = activeExpenses.filter(
-    (expense) =>
-      expense.expenseType === 'PERSONAL' &&
-      (expense.createdByUserId === currentUserId ||
-        expense.allocations.some((allocation) => allocation.userId === currentUserId)),
+  const myTotalSpentMinor = useMemo(
+    () => calculateMyTotalSpent(expenses, currentUserId),
+    [expenses, currentUserId],
   );
 
   const groupTotalMinor = groupExpenses.reduce(
@@ -191,6 +198,8 @@ function TripContent({
       ),
     [balances],
   );
+  const myTransfersToPay = settleUpTransfers.filter((transfer) => transfer.fromUserId === currentUserId);
+  const transfersToMe = settleUpTransfers.filter((transfer) => transfer.toUserId === currentUserId);
 
   const joinCode = trip.joinCode;
   const currentMember = trip.members.find((member) => member.userId === currentUserId);
@@ -215,10 +224,10 @@ function TripContent({
     try {
       await Share.share({
         message:
-          `Join my trip “${trip.name}” on Sutrula Payanam.\n\n` +
+          `Join my trip “${trip.name}” on Updated app with version.\n\n` +
           `Trip code: ${joinCode}\n\n` +
-          'Open Sutrula Payanam, choose “Join a Trip”, and enter this code.',
-        title: 'Sutrula Payanam trip code',
+          'Open Updated app with version, choose “Join a Trip”, and enter this code.',
+        title: 'Updated app with version trip code',
       });
     } catch {
       // Sharing is optional; the code is visible on screen.
@@ -274,6 +283,16 @@ function TripContent({
             </Text>
           </View>
         </View>
+      </View>
+
+      <View style={styles.privateCard} testID="trip-my-spent-card">
+        <Text style={styles.privateLabel}>YOUR TOTAL SPENT · PRIVATE</Text>
+        <Text style={styles.privateValue} testID="trip-my-total-spent">
+          {formatMinor(myTotalSpentMinor, trip.baseCurrency)}
+        </Text>
+        <Text style={styles.privateHint}>
+          Only you can see this total on your phone. It adds up every trip payment you made, including personal ones.
+        </Text>
       </View>
 
       <View style={styles.actions}>
@@ -343,7 +362,7 @@ function TripContent({
       </View>
 
       <View style={styles.section}>
-        <SectionHeader caption={`${groupExpenses.length}`} title="Group spending" />
+        <SectionHeader caption={`${activeExpenses.length}`} title="All transactions" />
         {expensesLoading ? (
           <View style={styles.inlineLoading}>
             <ActivityIndicator color={colors.primary} />
@@ -356,59 +375,38 @@ function TripContent({
               <Text style={styles.inlineErrorAction}>Try again</Text>
             </Pressable>
           </View>
-        ) : groupExpenses.length === 0 ? (
+        ) : activeExpenses.length === 0 ? (
           <View style={styles.emptySpending}>
-            <Text style={styles.emptySpendingTitle}>No group spending yet</Text>
+            <Text style={styles.emptySpendingTitle}>No transactions yet</Text>
             <Text style={styles.body}>
-              Report the first shared payment and it will appear here and on every member’s phone.
+              Every payment added to this trip appears here for all members to see.
             </Text>
           </View>
         ) : (
           <View style={styles.expenseList}>
-            {groupExpenses.map((expense) => (
-              <ExpenseRow
-                amount={expense.amount}
-                category={expense.category}
-                currency={expense.currency}
-                dateLabel={formatTimestampDate(expense.date) ?? undefined}
-                isMine={expense.payers.some((payer) => payer.userId === currentUserId)}
-                key={expense.id}
-                payerName={
-                  nameByUserId.get(expense.payers[0]?.userId ?? '') ??
-                  (expense.payers[0]?.userId === currentUserId ? 'You' : 'Trip member')
-                }
-                paymentMethod={expense.paymentMethod}
-                purpose={expense.expenseType}
-                testID={`trip-expense-${expense.id}`}
-                title={expense.title}
-              />
-            ))}
+            {activeExpenses.map((expense) => {
+              const payerId = expense.payers[0]?.userId ?? expense.createdByUserId;
+              const payerName =
+                nameByUserId.get(payerId) ?? (payerId === currentUserId ? 'You' : 'Trip member');
+              return (
+                <ExpenseRow
+                  amount={expense.amount}
+                  category={expense.category}
+                  currency={expense.currency}
+                  dateLabel={formatTimestampDate(expense.date) ?? undefined}
+                  isMine={payerId === currentUserId}
+                  key={expense.id}
+                  payerName={payerName}
+                  paymentMethod={expense.paymentMethod}
+                  purpose={expense.expenseType}
+                  testID={`trip-expense-${expense.id}`}
+                  title={expense.title}
+                />
+              );
+            })}
           </View>
         )}
       </View>
-
-      {myPersonalExpenses.length > 0 ? (
-        <View style={styles.section}>
-          <SectionHeader caption="Only you" title="Your personal reports" />
-          <View style={styles.expenseList}>
-            {myPersonalExpenses.map((expense) => (
-              <ExpenseRow
-                amount={expense.amount}
-                category={expense.category}
-                currency={expense.currency}
-                dateLabel={formatTimestampDate(expense.date) ?? undefined}
-                isMine
-                key={expense.id}
-                payerName={nameByUserId.get(expense.payers[0]?.userId ?? '') ?? 'You'}
-                paymentMethod={expense.paymentMethod}
-                purpose={expense.expenseType}
-                testID={`trip-expense-${expense.id}`}
-                title={expense.title}
-              />
-            ))}
-          </View>
-        </View>
-      ) : null}
 
       {showBalances ? (
         <View style={styles.section}>
@@ -432,20 +430,71 @@ function TripContent({
                         net > 0 ? styles.balancePositive : net < 0 ? styles.balanceNegative : styles.balanceZero,
                       ]}
                     >
-                      {net === 0 ? 'Settled' : `${net > 0 ? 'gets back ' : 'owes '}${formatMinor(Math.abs(net), trip.baseCurrency)}`}
+                      {net === 0
+                        ? 'Settled'
+                        : `${net > 0 ? 'is owed ' : 'owes '}${formatMinor(Math.abs(net), trip.baseCurrency)}`}
                     </Text>
                   </View>
                 </View>
               );
             })}
           </View>
-          <Text style={styles.balanceNote}>Based on recorded payments and shared expenses. Personal reports stay off the group total.</Text>
+          <Text style={styles.balanceNote}>
+            Based on recorded group payments and shared expenses. Personal transactions stay public in the list above but
+            do not affect these balances.
+          </Text>
         </View>
       ) : null}
 
       {showBalances ? (
         <View style={styles.section}>
-          <SectionHeader title="Settle up" />
+          <SectionHeader caption="Your transfers" title="Settle up" />
+          <View style={styles.card}>
+            <Text style={styles.settleHeading}>You need to pay</Text>
+            {myTransfersToPay.length === 0 ? (
+              <Text style={styles.settleEmpty}>You do not need to pay anyone.</Text>
+            ) : (
+              myTransfersToPay.map((transfer) => (
+                <Text
+                  key={`pay-${transfer.toUserId}`}
+                  style={styles.settleLine}
+                  testID={`settle-pay-${transfer.toUserId}`}
+                >
+                  {`You \u2192 ${transfer.toName} `}
+                  <Text style={styles.balanceNegative}>
+                    {formatMinor(transfer.amountMinor, trip.baseCurrency)}
+                  </Text>
+                </Text>
+              ))
+            )}
+            <View style={styles.divider} />
+            <Text style={styles.settleHeading}>Others need to pay you</Text>
+            {transfersToMe.length === 0 ? (
+              <Text style={styles.settleEmpty}>No one needs to pay you.</Text>
+            ) : (
+              transfersToMe.map((transfer) => (
+                <Text
+                  key={`receive-${transfer.fromUserId}`}
+                  style={styles.settleLine}
+                  testID={`settle-receive-${transfer.fromUserId}`}
+                >
+                  {`${transfer.fromName} \u2192 You `}
+                  <Text style={styles.balancePositive}>
+                    {formatMinor(transfer.amountMinor, trip.baseCurrency)}
+                  </Text>
+                </Text>
+              ))
+            )}
+          </View>
+          <Text style={styles.balanceNote}>
+            Each line reads left to right: the first person needs to pay the second person that amount.
+          </Text>
+        </View>
+      ) : null}
+
+      {showBalances ? (
+        <View style={styles.section}>
+          <SectionHeader caption="Visible to everyone" title="All settlements" />
           <View style={styles.card}>
             {settleUpTransfers.length === 0 ? (
               <Text style={styles.settleEmpty}>Everyone is settled up. No one owes anything.</Text>
@@ -453,40 +502,29 @@ function TripContent({
               settleUpTransfers.map((transfer, index) => {
                 const outbound = transfer.fromUserId === currentUserId;
                 const inbound = transfer.toUserId === currentUserId;
-                const label = outbound
-                  ? `You pay ${transfer.toName}`
-                  : inbound
-                    ? `${transfer.fromName} pays you`
-                    : `${transfer.fromName} pays ${transfer.toName}`;
-
                 return (
                   <View key={`${transfer.fromUserId}-${transfer.toUserId}`}>
                     {index > 0 ? <View style={styles.divider} /> : null}
-                    <View style={styles.balanceRow} testID={`settle-transfer-${transfer.fromUserId}-${transfer.toUserId}`}>
-                      <View style={styles.balanceIdentity}>
-                        <Text
-                          style={[styles.balanceName, outbound || inbound ? styles.settleMine : null]}
-                          numberOfLines={2}
-                        >
-                          {label}
-                        </Text>
-                      </View>
+                    <Text
+                      style={[styles.settleLine, outbound || inbound ? styles.settleMine : null]}
+                      testID={`settle-transfer-${transfer.fromUserId}-${transfer.toUserId}`}
+                    >
+                      {`${transfer.fromName} \u2192 ${transfer.toName} `}
                       <Text
-                        style={[
-                          styles.balanceValue,
-                          outbound ? styles.balanceNegative : inbound ? styles.balancePositive : styles.balanceZero,
-                        ]}
+                        style={
+                          outbound ? styles.balanceNegative : inbound ? styles.balancePositive : styles.balanceZero
+                        }
                       >
                         {formatMinor(transfer.amountMinor, trip.baseCurrency)}
                       </Text>
-                    </View>
+                    </Text>
                   </View>
                 );
               })
             )}
           </View>
           <Text style={styles.balanceNote}>
-            Pay these amounts and the whole trip is square. This updates whenever a new group expense is added.
+            X → Y followed by the amount means X needs to pay Y. The full list is visible to everyone on the trip.
           </Text>
         </View>
       ) : null}
@@ -798,6 +836,27 @@ const styles = StyleSheet.create({
   balanceNote: { color: colors.subtle, fontSize: 11, lineHeight: 16 },
   settleMine: { color: colors.primaryDark, fontWeight: '800' },
   settleEmpty: { color: colors.mutedForeground, fontSize: 13, paddingVertical: spacing.sm },
+  settleHeading: {
+    color: colors.mutedForeground,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    paddingTop: spacing.sm,
+    textTransform: 'uppercase',
+  },
+  settleLine: { color: colors.foreground, fontSize: 15, fontWeight: '700', paddingVertical: spacing.xs },
+  privateCard: {
+    backgroundColor: colors.card,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.card,
+    borderWidth: 1,
+    gap: 2,
+    padding: spacing.md,
+    ...shadow.card,
+  },
+  privateLabel: { color: colors.secondary, fontSize: 10, fontWeight: '800', letterSpacing: 1.2 },
+  privateValue: { color: colors.foreground, fontSize: 26, fontWeight: '900', letterSpacing: -0.5 },
+  privateHint: { color: colors.mutedForeground, fontSize: 11, lineHeight: 16 },
   banner: {
     alignItems: 'center',
     backgroundColor: colors.muted,

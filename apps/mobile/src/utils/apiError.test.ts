@@ -17,8 +17,8 @@ describe('describeApiError', () => {
   });
 
   it('shows client-authored network, timeout and config copy', () => {
-    expect(describeApiError(new ApiError('Could not reach Sutrula Payanam.', 0, 'network'), FALLBACK)).toBe(
-      'Could not reach Sutrula Payanam.',
+    expect(describeApiError(new ApiError('Could not reach TripLedger.', 0, 'network'), FALLBACK)).toBe(
+      'Could not reach TripLedger.',
     );
     expect(describeApiError(new ApiError('The request timed out.', 0, 'timeout'), FALLBACK)).toBe(
       'The request timed out.',

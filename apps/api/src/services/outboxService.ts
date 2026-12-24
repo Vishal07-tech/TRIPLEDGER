@@ -28,6 +28,10 @@ export const tripEventTypes = [
   'SETTLEMENT_PAYMENT_DISPUTED',
   'SETTLEMENT_PAYMENT_RESOLVED',
   'SETTLEMENT_PAYMENT_REFUNDED',
+  'TRIP_SOS_RAISED',
+  'TRIP_SOS_RESOLVED',
+  'TRIP_LOST_PHONE_REPORTED',
+  'TRIP_LOST_PHONE_CLEARED',
 ] as const;
 
 export type TripEventType = (typeof tripEventTypes)[number];

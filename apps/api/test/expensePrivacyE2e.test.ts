@@ -39,8 +39,8 @@ function personalExpense(title: string, amount: string, responsibleUserId: strin
   };
 }
 
-describe('Trip expense privacy and group totals', () => {
-  it('shows group spending to everyone but keeps personal reports private', async () => {
+describe('Trip expense visibility and group totals', () => {
+  it('shows every transaction on the trip publicly while keeping balances group-only', async () => {
     const server = app.listen(0);
     const emailPrefix = `expense-privacy-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const users: RegisteredUser[] = [];
@@ -119,21 +119,21 @@ describe('Trip expense privacy and group totals', () => {
       const ownerIds = ownerView.payload.expenses.map((expense: { id: string }) => expense.id);
       expect(ownerIds).toContain(groupId);
       expect(ownerIds).toContain(paidForBId);
-      expect(ownerIds).not.toContain(ownPersonalId);
+      expect(ownerIds).toContain(ownPersonalId);
 
       const memberAView = await listExpenses(baseUrl, tripId, memberA.token);
       expect(memberAView.response.status).toBe(200);
       const memberAIds = memberAView.payload.expenses.map((expense: { id: string }) => expense.id);
       expect(memberAIds).toContain(groupId);
       expect(memberAIds).toContain(ownPersonalId);
-      expect(memberAIds).not.toContain(paidForBId);
+      expect(memberAIds).toContain(paidForBId);
 
       const memberBView = await listExpenses(baseUrl, tripId, memberB.token);
       expect(memberBView.response.status).toBe(200);
       const memberBIds = memberBView.payload.expenses.map((expense: { id: string }) => expense.id);
       expect(memberBIds).toContain(groupId);
       expect(memberBIds).toContain(paidForBId);
-      expect(memberBIds).not.toContain(ownPersonalId);
+      expect(memberBIds).toContain(ownPersonalId);
 
       const outsiderView = await listExpenses(baseUrl, tripId, outsider.token);
       expect(outsiderView.response.status).toBe(403);

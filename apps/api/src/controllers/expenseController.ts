@@ -27,20 +27,11 @@ function sendExpenseError(error: unknown, res: Response) {
 
 export async function listTripExpenses(req: TripAwareRequest, res: Response) {
   const tripId = toSingleString(req.params.tripId);
-  const viewerId = req.tripMember!.userId;
-  // Group spending is visible to the whole crew. A personal report is only
-  // visible to the people it actually involves (who created it, who paid, and
-  // who it was for) so nobody can browse another member's private ledger.
+  // Every transaction on the trip is public to the whole crew: both group
+  // spending and personal reports are listed for every member. Private spend
+  // totals are derived per viewer on each phone instead of hiding rows.
   const expenses = await prisma.expense.findMany({
-    where: {
-      tripId,
-      OR: [
-        { expenseType: 'GROUP' },
-        { createdByUserId: viewerId },
-        { payers: { some: { userId: viewerId } } },
-        { allocations: { some: { userId: viewerId } } },
-      ],
-    },
+    where: { tripId },
     include: { payers: true, allocations: true },
     orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
   });

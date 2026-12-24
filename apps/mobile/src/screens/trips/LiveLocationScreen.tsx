@@ -5,12 +5,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Linking,
+  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Switch,
   Text,
+  Vibration,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -20,14 +22,28 @@ import { PrimaryButton } from '../../components/PrimaryButton';
 import { TripMap } from '../../components/TripMap';
 import { useTripLocations, tripLocationsQueryKey } from '../../hooks/useTripLocations';
 import { tripService } from '../../services/api/tripService';
+import {
+  getKeepLastLocationEnabled,
+  getSeparationAlertsEnabled,
+  setKeepLastLocationEnabled,
+  setSeparationAlertsEnabled,
+} from '../../services/storage/alertPreferences';
 import { colors, radius, shadow, spacing } from '../../theme/tokens';
 import type { AppStackParamList } from '../../types/auth';
+import {
+  DEFAULT_SEPARATION_METERS,
+  findActiveSos,
+  findReunitedMembers,
+  findSeparationAlerts,
+  formatSosAge,
+} from '../../utils/locationAlerts';
 import {
   distanceMeters,
   formatDistance,
   formatLocationAge,
   mapsUrlFor,
 } from '../../utils/geo';
+import { findLostPhones, formatLastSeen } from '../../utils/lostPhone';
 
 type Props = NativeStackScreenProps<AppStackParamList, 'LiveLocation'>;
 
@@ -44,7 +60,7 @@ export default function LiveLocationScreen({ navigation, route }: Props) {
   const { tripId, tripName } = route.params;
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const { data, error, isPending, refetch, isRefetching } = useTripLocations(tripId);
+  const { data, error, isPending, refetch, isRefetching } = useTripLocations(tripId, { refreshMs: 5_000 });
 
   const [permission, setPermission] = useState<string>('unknown');
   const [isSharing, setIsSharing] = useState(false);
@@ -53,7 +69,18 @@ export default function LiveLocationScreen({ navigation, route }: Props) {
   const [message, setMessage] = useState('');
   const [preview, setPreview] = useState<{ latitude: number; longitude: number } | null>(null);
   const [locating, setLocating] = useState(false);
-  const subscriptionRef = useRef<Location.LocationSubscription | null>(null);
+  const [showSosConfirm, setShowSosConfirm] = useState(false);
+  const [sosBusy, setSosBusy] = useState(false);
+  const [alertsEnabled, setAlertsEnabled] = useState(true);
+  const [keepLast, setKeepLast] = useState(false);
+  const [lostTargetId, setLostTargetId] = useState<string | null>(null);
+  const [lostBusy, setLostBusy] = useState(false);
+  const [arrivalNotice, setArrivalNotice] = useState('');
+  const watcherRef = useRef<Location.LocationSubscription | null>(null);
+  const sharingRef = useRef(false);
+  const previousFarIdsRef = useRef<string[]>([]);
+  const seenSosRef = useRef<Set<string>>(new Set());
+  const lastReunionRef = useRef<Map<string, number>>(new Map());
 
   // Show a map immediately: even with sharing off, this device's own position is
   // drawn locally so the screen is never an empty box. It is never uploaded until
@@ -73,14 +100,6 @@ export default function LiveLocationScreen({ navigation, route }: Props) {
             longitude: lastKnown.coords.longitude,
           });
         }
-
-        const current = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-        if (mounted) {
-          setPreview({
-            latitude: current.coords.latitude,
-            longitude: current.coords.longitude,
-          });
-        }
       } catch {
         if (mounted) setPermission((status) => (status === 'unknown' ? 'denied' : status));
       }
@@ -90,32 +109,79 @@ export default function LiveLocationScreen({ navigation, route }: Props) {
     };
   }, []);
 
-  // Leaving the screen stops the updates. The last position stays visible to the
-  // group with its age, which is what someone looking for a missing friend needs.
-  useEffect(
-    () => () => {
-      subscriptionRef.current?.remove();
-      subscriptionRef.current = null;
-    },
-    [],
-  );
+  // A single continuous watcher keeps this phone's own position fresh even when
+  // sharing is off, so distances and the map move as the person walks. It only
+  // uploads while sharing is on, and it stops when the screen closes.
+  useEffect(() => {
+    if (permission !== 'granted') return;
+
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        const servicesEnabled = await Location.hasServicesEnabledAsync();
+        if (!servicesEnabled || cancelled) return;
+
+        const subscription = await Location.watchPositionAsync(
+          {
+            accuracy: Location.Accuracy.Balanced,
+            timeInterval: 5_000,
+            distanceInterval: 3,
+          },
+          (position) => {
+            setPreview({
+              latitude: position.coords.latitude,
+              longitude: position.coords.longitude,
+            });
+            if (sharingRef.current) void publishPosition(position);
+          },
+        );
+
+        if (cancelled) {
+          subscription.remove();
+          return;
+        }
+
+        watcherRef.current?.remove();
+        watcherRef.current = subscription;
+      } catch {
+        // Without a live fix the screen still shows the last shared positions.
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      watcherRef.current?.remove();
+      watcherRef.current = null;
+    };
+    // publishPosition is stable for the lifetime of this screen (tripId does not change).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [permission]);
 
   const currentUserId = user?.id;
 
+  // Distances are measured from this phone's live fix (falling back to the last
+  // shared position), so walking around changes them immediately.
+  const myPosition = useMemo(() => {
+    if (preview) return preview;
+
+    const me = data?.members.find((member) => member.userId === currentUserId);
+    if (me?.isSharing && me.latitude !== null && me.longitude !== null) {
+      return { latitude: me.latitude, longitude: me.longitude };
+    }
+
+    return null;
+  }, [currentUserId, data, preview]);
+
   const rows = useMemo(() => {
     const members = data?.members ?? [];
-    const me = members.find((member) => member.userId === currentUserId);
-    const origin =
-      me?.isSharing && me.latitude !== null && me.longitude !== null
-        ? { latitude: me.latitude, longitude: me.longitude }
-        : null;
 
     return members
       .map((member) => ({
         ...member,
         distance:
-          origin && member.latitude !== null && member.longitude !== null
-            ? distanceMeters(origin, { latitude: member.latitude, longitude: member.longitude })
+          myPosition && member.userId !== currentUserId && member.latitude !== null && member.longitude !== null
+            ? distanceMeters(myPosition, { latitude: member.latitude, longitude: member.longitude })
             : null,
       }))
       .sort((left, right) => {
@@ -124,14 +190,103 @@ export default function LiveLocationScreen({ navigation, route }: Props) {
         if (right.distance === null) return -1;
         return left.distance - right.distance;
       });
-  }, [currentUserId, data]);
+  }, [currentUserId, data, myPosition]);
 
   const sharingCount = rows.filter((row) => row.isSharing).length;
+
+  const separationAlerts = useMemo(
+    () =>
+      alertsEnabled
+        ? findSeparationAlerts(rows, myPosition, {
+            selfId: currentUserId,
+            thresholdMeters: DEFAULT_SEPARATION_METERS,
+          })
+        : [],
+    [alertsEnabled, currentUserId, myPosition, rows],
+  );
+
+  const activeSos = useMemo(
+    () => findActiveSos(rows, { excludeUserId: currentUserId }),
+    [currentUserId, rows],
+  );
+
+  const mySos = useMemo(
+    () => rows.find((row) => row.userId === currentUserId)?.sosAt ?? null,
+    [currentUserId, rows],
+  );
+
+  const lostPhones = useMemo(() => findLostPhones(rows), [rows]);
+
+  const lostTarget = useMemo(
+    () => rows.find((row) => row.userId === lostTargetId) ?? null,
+    [lostTargetId, rows],
+  );
+
+  useEffect(() => {
+    let mounted = true;
+    void (async () => {
+      const enabled = await getSeparationAlertsEnabled(tripId);
+      if (mounted) setAlertsEnabled(enabled);
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, [tripId]);
+
+  useEffect(() => {
+    let mounted = true;
+    void (async () => {
+      const keep = await getKeepLastLocationEnabled(tripId);
+      if (mounted) setKeepLast(keep);
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, [tripId]);
+
+  const farKey = separationAlerts.map((alert) => alert.userId).join('|');
+
+  // A member who was far away and is now close again gets a short arrival note.
+  useEffect(() => {
+    const currentFarIds = farKey ? farKey.split('|') : [];
+
+    if (alertsEnabled) {
+      const now = Date.now();
+      const reunited = findReunitedMembers(previousFarIdsRef.current, rows, currentFarIds)
+        .filter((member) => now - (lastReunionRef.current.get(member.userId) ?? 0) > 5 * 60_000);
+
+      for (const member of reunited) lastReunionRef.current.set(member.userId, now);
+
+      if (reunited.length > 0) {
+        const names = reunited.map((member) => member.fullName.split(' ')[0]).join(', ');
+        setArrivalNotice(`${names} ${reunited.length === 1 ? 'is' : 'are'} back with the group.`);
+      }
+    }
+
+    previousFarIdsRef.current = currentFarIds;
+  }, [alertsEnabled, farKey, rows]);
+
+  useEffect(() => {
+    if (!arrivalNotice) return;
+    const timer = setTimeout(() => setArrivalNotice(''), 8000);
+    return () => clearTimeout(timer);
+  }, [arrivalNotice]);
+
+  // A new emergency alert should be hard to miss while the screen is open.
+  useEffect(() => {
+    const fresh = activeSos.filter((member) => member.sosAt && !seenSosRef.current.has(`${member.userId}:${member.sosAt}`));
+
+    for (const member of activeSos) {
+      if (member.sosAt) seenSosRef.current.add(`${member.userId}:${member.sosAt}`);
+    }
+
+    if (fresh.length > 0) Vibration.vibrate([0, 300, 150, 300]);
+  }, [activeSos]);
 
   const sharingPins = useMemo(
     () =>
       rows
-        .filter((row) => row.isSharing && row.latitude !== null && row.longitude !== null)
+        .filter((row) => (row.isSharing || row.isRetained) && row.latitude !== null && row.longitude !== null)
         .map((row) => ({
           id: row.userId,
           latitude: row.latitude as number,
@@ -160,10 +315,25 @@ export default function LiveLocationScreen({ navigation, route }: Props) {
     }];
   }, [currentUserId, preview, sharingPins, user?.fullName]);
 
-  // A member who stops sharing should not leave a stale card behind.
+  // If this phone was sharing when the screen was last closed, keep the switch
+  // and uploads consistent with what the server already knows.
+  const sharingSyncedRef = useRef(false);
+  useEffect(() => {
+    if (!data || isPending || sharingSyncedRef.current) return;
+
+    sharingSyncedRef.current = true;
+    const me = data.members.find((member) => member.userId === currentUserId);
+    if (me?.isSharing) {
+      sharingRef.current = true;
+      setIsSharing(true);
+    }
+  }, [currentUserId, data, isPending]);
+
+  // A member who stops sharing should not leave a stale card behind, but a
+  // deliberately kept position still counts so a lost phone can be selected.
   useEffect(() => {
     if (!selectedId) return;
-    if (!rows.some((row) => row.userId === selectedId && row.isSharing)) {
+    if (!rows.some((row) => row.userId === selectedId && (row.isSharing || row.isRetained))) {
       setSelectedId(null);
     }
   }, [rows, selectedId]);
@@ -207,36 +377,24 @@ export default function LiveLocationScreen({ navigation, route }: Props) {
         return;
       }
 
-      const subscription = await Location.watchPositionAsync(
-        {
-          accuracy: Location.Accuracy.Balanced,
-          timeInterval: 15_000,
-          distanceInterval: 10,
-        },
-        (position) => {
-          setPreview({
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-          });
-          void publishPosition(position);
-        },
-      );
-
-      subscriptionRef.current?.remove();
-      subscriptionRef.current = subscription;
+      // The always-on watcher takes it from here: it uploads every 5 seconds
+      // while this flag is set.
+      sharingRef.current = true;
       setIsSharing(true);
 
-      // Keep the initial fix visible while the first upload is in flight.
       try {
         const current = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
         setPreview({
           latitude: current.coords.latitude,
           longitude: current.coords.longitude,
         });
+        await publishPosition(current);
       } catch {
-        // The watcher above will publish as soon as the phone reports a fix.
+        // The watcher will publish as soon as the phone reports a fix.
       }
     } catch {
+      sharingRef.current = false;
+      setIsSharing(false);
       setMessage('Could not start location sharing. Try again.');
     } finally {
       setBusy(false);
@@ -280,17 +438,130 @@ export default function LiveLocationScreen({ navigation, route }: Props) {
     }
   }
 
+  /** Sends an explicit emergency alert with a fresh position. */
+  async function sendSos() {
+    if (sosBusy) return;
+    setSosBusy(true);
+    setMessage('');
+
+    try {
+      const servicesEnabled = await Location.hasServicesEnabledAsync();
+      if (!servicesEnabled) {
+        setMessage('Turn on your phone’s location (GPS), then send the SOS again.');
+        return;
+      }
+
+      let status = permission;
+      if (status !== 'granted') {
+        const requested = await Location.requestForegroundPermissionsAsync();
+        status = requested.status;
+        setPermission(status);
+      }
+
+      if (status !== 'granted') {
+        setMessage('Location permission is off. Enable it so the trip can find you.');
+        return;
+      }
+
+      const position = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      setPreview({
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+      });
+
+      await tripService.raiseTripSos(tripId, {
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+      });
+
+      setShowSosConfirm(false);
+      Vibration.vibrate([0, 300, 150, 300]);
+      await queryClient.invalidateQueries({ queryKey: tripLocationsQueryKey(tripId) });
+
+      // Keep the position fresh while the alert is active.
+      if (!isSharing) void startSharing();
+    } catch {
+      setMessage('Could not send the SOS. Check your connection and try again.');
+    } finally {
+      setSosBusy(false);
+    }
+  }
+
+  async function resolveSos() {
+    if (sosBusy) return;
+    setSosBusy(true);
+    setMessage('');
+
+    try {
+      await tripService.resolveTripSos(tripId);
+      await queryClient.invalidateQueries({ queryKey: tripLocationsQueryKey(tripId) });
+      setMessage('Your SOS is cleared. The trip can still see your shared position.');
+    } catch {
+      setMessage('Could not clear the SOS. Check your connection and try again.');
+    } finally {
+      setSosBusy(false);
+    }
+  }
+
+  function toggleAlerts(next: boolean) {
+    setAlertsEnabled(next);
+    previousFarIdsRef.current = [];
+    if (!next) setArrivalNotice('');
+    void setSeparationAlertsEnabled(tripId, next);
+  }
+
+  function toggleKeepLast(next: boolean) {
+    setKeepLast(next);
+    void setKeepLastLocationEnabled(tripId, next);
+  }
+
+  async function reportLost() {
+    if (!lostTarget || lostBusy) return;
+    setLostBusy(true);
+    setMessage('');
+
+    try {
+      await tripService.reportLostPhone(tripId, { userId: lostTarget.userId });
+      setLostTargetId(null);
+      await queryClient.invalidateQueries({ queryKey: tripLocationsQueryKey(tripId) });
+      setMessage(`Reported ${lostTarget.fullName.split(' ')[0]}’s phone as lost. The trip can see its last position.`);
+    } catch {
+      setMessage('Could not report that phone. Check your connection and try again.');
+    } finally {
+      setLostBusy(false);
+    }
+  }
+
+  async function clearLost(userId: string) {
+    if (lostBusy) return;
+    setLostBusy(true);
+    setMessage('');
+
+    try {
+      await tripService.clearLostPhone(tripId, userId);
+      await queryClient.invalidateQueries({ queryKey: tripLocationsQueryKey(tripId) });
+      setMessage('Lost-phone alert cleared.');
+    } catch {
+      setMessage('Could not clear that alert. Only the owner or whoever reported it can.');
+    } finally {
+      setLostBusy(false);
+    }
+  }
+
   async function stopSharing() {
     if (busy) return;
     setBusy(true);
-    subscriptionRef.current?.remove();
-    subscriptionRef.current = null;
+    sharingRef.current = false;
     setIsSharing(false);
 
     try {
-      await tripService.stopSharingTripLocation(tripId);
+      await tripService.stopSharingTripLocation(tripId, { keep: keepLast });
       await queryClient.invalidateQueries({ queryKey: tripLocationsQueryKey(tripId) });
-      setMessage('You stopped sharing. Your saved position was removed from the trip.');
+      setMessage(
+        keepLast
+          ? 'You stopped sharing. Your last position stays visible to the trip for 24 hours, then disappears.'
+          : 'You stopped sharing. Your saved position was removed from the trip.',
+      );
     } catch {
       setMessage('Could not remove your saved position. Check your connection and try again.');
     } finally {
@@ -344,6 +615,149 @@ export default function LiveLocationScreen({ navigation, route }: Props) {
           </Text>
         </View>
 
+        {arrivalNotice ? (
+          <View accessibilityLiveRegion="polite" style={styles.arrivalNotice}>
+            <Text style={styles.arrivalText}>{arrivalNotice}</Text>
+          </View>
+        ) : null}
+
+        {activeSos.map((member) => {
+          const distance =
+            myPosition && member.latitude !== null && member.longitude !== null
+              ? distanceMeters(myPosition, { latitude: member.latitude, longitude: member.longitude })
+              : null;
+
+          return (
+            <View
+              accessibilityRole="alert"
+              key={`sos-${member.userId}`}
+              style={styles.sosAlert}
+              testID={`live-location-sos-${member.userId}`}
+            >
+              <Text style={styles.sosKicker}>EMERGENCY · {formatSosAge(member.sosAt ?? null)}</Text>
+              <Text style={styles.sosTitle}>{member.fullName} needs help</Text>
+              <Text style={styles.sosBody}>
+                {distance !== null ? `${formatDistance(distance)} from you. ` : ''}
+                {member.isSharing ? 'Their shared position is on the map.' : 'They have stopped sharing their position.'}
+              </Text>
+              {member.sosNote ? <Text style={styles.sosNote}>“{member.sosNote}”</Text> : null}
+              {member.isSharing ? (
+                <Pressable
+                  accessibilityLabel={`Show ${member.fullName} on the map`}
+                  accessibilityRole="button"
+                  onPress={() => setSelectedId(member.userId)}
+                  style={({ pressed }) => [styles.sosAction, pressed ? styles.pressed : null]}
+                  testID={`live-location-sos-show-${member.userId}`}
+                >
+                  <Text style={styles.sosActionLabel}>Show on map</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          );
+        })}
+
+        {mySos ? (
+          <View style={styles.sosMine} testID="live-location-sos-active">
+            <Text style={styles.sosKicker}>YOUR SOS IS ACTIVE · {formatSosAge(mySos)}</Text>
+            <Text style={styles.sosTitle}>The trip can see that you need help</Text>
+            <Text style={styles.sosBody}>
+              Your position keeps updating while this screen is open. Clear the alert once you are safe.
+            </Text>
+            <PrimaryButton
+              label={sosBusy ? 'Clearing…' : 'I’m safe — clear alert'}
+              loading={sosBusy}
+              onPress={() => void resolveSos()}
+              testID="live-location-sos-resolve"
+              variant="ghost"
+            />
+          </View>
+        ) : (
+          <View style={styles.sosTriggerCard}>
+            <View style={styles.sosTriggerText}>
+              <Text style={styles.sosTriggerTitle}>Need help?</Text>
+              <Text style={styles.sosTriggerBody}>
+                Send everyone on this trip your position and an emergency alert.
+              </Text>
+            </View>
+            <Pressable
+              accessibilityHint="Opens a confirmation before anything is shared"
+              accessibilityLabel="Send an SOS to this trip"
+              accessibilityRole="button"
+              onPress={() => setShowSosConfirm(true)}
+              style={({ pressed }) => [styles.sosButton, pressed ? styles.pressed : null]}
+              testID="live-location-sos-open"
+            >
+              <Text style={styles.sosButtonText}>SOS</Text>
+            </Pressable>
+          </View>
+        )}
+
+        {lostPhones.map((phone) => {
+          const distance =
+            myPosition && phone.latitude !== null && phone.longitude !== null
+              ? distanceMeters(myPosition, { latitude: phone.latitude, longitude: phone.longitude })
+              : null;
+          const canClear = phone.userId === currentUserId || phone.lostByUserId === currentUserId;
+          const reporter = rows.find((row) => row.userId === phone.lostByUserId);
+
+          return (
+            <View
+              accessibilityRole="alert"
+              key={`lost-${phone.userId}`}
+              style={styles.lostAlert}
+              testID={`live-location-lost-${phone.userId}`}
+            >
+              <Text style={styles.lostKicker}>PHONE REPORTED LOST · {formatLastSeen(phone.lostAt)}</Text>
+              <Text style={styles.lostTitle}>
+                {phone.userId === currentUserId ? 'Your phone is marked lost' : `${phone.fullName}’s phone`}
+              </Text>
+              <Text style={styles.lostBody}>
+                Last saved position {formatLastSeen(phone.lastSeenAt)}
+                {distance !== null ? ` · ${formatDistance(distance)} from you` : ''}.
+                {phone.lostNote ? ` “${phone.lostNote}”` : ''}
+              </Text>
+              {reporter && phone.lostByUserId !== currentUserId ? (
+                <Text style={styles.lostMeta}>Reported by {reporter.fullName.split(' ')[0]}</Text>
+              ) : null}
+              <View style={styles.lostActions}>
+                {phone.latitude !== null && phone.longitude !== null ? (
+                  <>
+                    <Pressable
+                      accessibilityLabel={`Show the last position of ${phone.fullName} on the map`}
+                      accessibilityRole="button"
+                      onPress={() => setSelectedId(phone.userId)}
+                      style={({ pressed }) => [styles.lostAction, pressed ? styles.pressed : null]}
+                      testID={`live-location-lost-show-${phone.userId}`}
+                    >
+                      <Text style={styles.lostActionLabel}>Show on map</Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityLabel={`Open the last position of ${phone.fullName} in a maps app`}
+                      accessibilityRole="button"
+                      onPress={() => void openMaps(phone.latitude as number, phone.longitude as number)}
+                      style={({ pressed }) => [styles.lostAction, pressed ? styles.pressed : null]}
+                      testID={`live-location-lost-maps-${phone.userId}`}
+                    >
+                      <Text style={styles.lostActionLabel}>Open in Maps</Text>
+                    </Pressable>
+                  </>
+                ) : null}
+                {canClear ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    disabled={lostBusy}
+                    onPress={() => void clearLost(phone.userId)}
+                    style={({ pressed }) => [styles.lostClear, pressed ? styles.pressed : null]}
+                    testID={`live-location-lost-clear-${phone.userId}`}
+                  >
+                    <Text style={styles.lostClearLabel}>{lostBusy ? 'Clearing…' : 'Mark found'}</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
+          );
+        })}
+
         <View style={styles.shareCard}>
           <View style={styles.shareTopRow}>
             <View style={styles.shareText}>
@@ -366,8 +780,9 @@ export default function LiveLocationScreen({ navigation, route }: Props) {
           </View>
 
           <Text style={styles.shareNote}>
-            Your position updates every 15 seconds while this screen is open. Closing it stops updates, and the
-            last known spot stays visible with its age until you stop sharing.
+            Your position updates every 5 seconds while this screen is open. Closing it stops updates, and the
+            last known spot stays visible with its age until you stop sharing. Stopping sharing also clears an
+            active SOS.
           </Text>
 
           {message ? (
@@ -447,6 +862,30 @@ export default function LiveLocationScreen({ navigation, route }: Props) {
                         : `${selectedRow.distance !== null ? `${formatDistance(selectedRow.distance)} · ` : ''}${formatLocationAge(selectedRow.updatedAt)}`}
                     </Text>
                   </View>
+                  {selectedRow.userId !== currentUserId && !selectedRow.lostAt ? (
+                    <Pressable
+                      accessibilityLabel={`Report ${selectedRow.fullName}'s phone as lost`}
+                      accessibilityRole="button"
+                      onPress={() => setLostTargetId(selectedRow.userId)}
+                      style={({ pressed }) => [styles.mapButton, pressed ? styles.pressed : null]}
+                      testID="live-location-selection-lost"
+                    >
+                      <Text style={styles.mapLabel}>Lost?</Text>
+                    </Pressable>
+                  ) : null}
+                  {selectedRow.lostAt
+                    && (selectedRow.userId === currentUserId || selectedRow.lostByUserId === currentUserId) ? (
+                    <Pressable
+                      accessibilityLabel="Mark this phone as found"
+                      accessibilityRole="button"
+                      disabled={lostBusy}
+                      onPress={() => void clearLost(selectedRow.userId)}
+                      style={({ pressed }) => [styles.mapButton, pressed ? styles.pressed : null]}
+                      testID="live-location-selection-found"
+                    >
+                      <Text style={styles.mapLabel}>Found</Text>
+                    </Pressable>
+                  ) : null}
                   {selectedRow.latitude !== null && selectedRow.longitude !== null ? (
                     <Pressable
                       accessibilityLabel={`Open ${selectedRow.fullName} in a maps app`}
@@ -462,6 +901,82 @@ export default function LiveLocationScreen({ navigation, route }: Props) {
               ) : null}
             </View>
           )}
+        </View>
+
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <Text accessibilityRole="header" style={styles.sectionTitle}>Distance alerts</Text>
+            <Switch
+              accessibilityLabel="Alerts when someone is more than 2 kilometres away"
+              onValueChange={toggleAlerts}
+              thumbColor={colors.card}
+              trackColor={{ false: colors.borderStrong, true: colors.primary }}
+              value={alertsEnabled}
+            />
+          </View>
+
+          {!alertsEnabled ? (
+            <Text style={styles.body}>
+              Alerts are off on this phone. Turn them on again whenever you want to know who has drifted away.
+            </Text>
+          ) : separationAlerts.length > 0 ? (
+            <View style={styles.alertList}>
+              {separationAlerts.map((alert) => (
+                <Pressable
+                  accessibilityHint="Selects this person on the map"
+                  accessibilityRole="button"
+                  key={alert.userId}
+                  onPress={() => setSelectedId(alert.userId)}
+                  style={({ pressed }) => [styles.alertRow, pressed ? styles.pressed : null]}
+                  testID={`live-location-separation-${alert.userId}`}
+                >
+                  <View style={styles.alertBadge}><Text style={styles.alertBadgeText}>!</Text></View>
+                  <View style={styles.alertText}>
+                    <Text style={styles.alertTitle}>
+                      {alert.fullName} is {formatDistance(alert.distance)}
+                    </Text>
+                    <Text style={styles.alertBody}>More than 2 km from you · tap to show on the map</Text>
+                  </View>
+                </Pressable>
+              ))}
+            </View>
+          ) : (
+            <Text style={styles.body}>
+              {myPosition
+                ? 'Everyone sharing right now is within 2 km of you.'
+                : 'Show your location or turn on sharing to compare distances.'}
+            </Text>
+          )}
+
+          <Text style={styles.shareNote}>
+            Distances are recalculated every 5 seconds from the latest positions on this phone. Everyone on the
+            trip can turn alerts off for their own phone.
+          </Text>
+        </View>
+
+        <View style={styles.section}>
+          <View style={styles.sectionHeader}>
+            <Text accessibilityRole="header" style={styles.sectionTitle}>Lost phone</Text>
+            <Switch
+              accessibilityLabel="Keep my last position for 24 hours after I stop sharing"
+              onValueChange={toggleKeepLast}
+              thumbColor={colors.card}
+              trackColor={{ false: colors.borderStrong, true: colors.primary }}
+              value={keepLast}
+            />
+          </View>
+
+          <Text style={styles.body}>
+            {keepLast
+              ? 'On. If you stop sharing, your last position stays on the trip for 24 hours — helpful when a phone is lost, stolen or runs out of battery.'
+              : 'Off. When you stop sharing, your saved position is deleted straight away.'}
+          </Text>
+
+          <Text style={styles.shareNote}>
+            To find someone else’s phone, tap their pin on the map and choose “Lost?”. The trip sees the last
+            position they already chose to share — nothing is tracked in the background, and the alert clears
+            itself after 24 hours.
+          </Text>
         </View>
 
         <View style={styles.section}>
@@ -494,15 +1009,18 @@ export default function LiveLocationScreen({ navigation, route }: Props) {
                 const mine = row.userId === currentUserId;
                 const hasPosition = row.latitude !== null && row.longitude !== null;
                 const age = formatLocationAge(row.updatedAt);
-                const subtitle = !row.isSharing || !hasPosition
+                const lastSeen = formatLastSeen(row.lastSeenAt ?? row.updatedAt);
+                const subtitle = !hasPosition
                   ? mine
                     ? 'Turn on sharing to be visible'
                     : 'Not sharing location'
-                  : mine
-                    ? age
-                    : row.distance !== null
-                      ? `${formatDistance(row.distance)} · ${age}`
-                      : age;
+                  : row.isRetained
+                    ? `Stopped sharing · ${lastSeen}`
+                    : mine
+                      ? age
+                      : row.distance !== null
+                        ? `${formatDistance(row.distance)} · ${age}`
+                        : age;
 
                 return (
                   <View key={row.userId} style={styles.memberCard} testID={`live-location-member-${row.userId}`}>
@@ -517,8 +1035,14 @@ export default function LiveLocationScreen({ navigation, route }: Props) {
                       <Text style={[styles.memberMeta, row.isSharing ? styles.memberMetaLive : null]} numberOfLines={2}>
                         {subtitle}
                       </Text>
+                      {row.sosAt ? (
+                        <Text style={styles.memberSos}>SOS · {formatSosAge(row.sosAt)}</Text>
+                      ) : null}
+                      {row.lostAt ? (
+                        <Text style={styles.memberLost}>Phone reported lost</Text>
+                      ) : null}
                     </View>
-                    {row.isSharing && hasPosition && !mine ? (
+                    {(row.isSharing || row.isRetained) && hasPosition && !mine ? (
                       <Pressable
                         accessibilityLabel={`Open ${row.fullName} on the map`}
                         accessibilityRole="button"
@@ -545,6 +1069,68 @@ export default function LiveLocationScreen({ navigation, route }: Props) {
           reports. Android may keep a location icon in the status bar while sharing is on.
         </Text>
       </ScrollView>
+
+      <Modal
+        animationType="fade"
+        onRequestClose={() => setShowSosConfirm(false)}
+        transparent
+        visible={showSosConfirm}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text accessibilityRole="header" style={styles.modalTitle}>Send an SOS to this trip?</Text>
+            <Text style={styles.modalBody}>
+              Everyone on “{tripName}” will see an emergency alert with your position. Only use this when you
+              genuinely need help.
+            </Text>
+            <PrimaryButton
+              label={sosBusy ? 'Sending…' : 'Send SOS'}
+              loading={sosBusy}
+              onPress={() => void sendSos()}
+              testID="live-location-sos-confirm"
+            />
+            <PrimaryButton
+              label="Cancel"
+              onPress={() => setShowSosConfirm(false)}
+              testID="live-location-sos-cancel"
+              variant="ghost"
+            />
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        animationType="fade"
+        onRequestClose={() => setLostTargetId(null)}
+        transparent
+        visible={Boolean(lostTarget)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text accessibilityRole="header" style={styles.modalTitle}>
+              Report {lostTarget?.fullName.split(' ')[0]}’s phone as lost?
+            </Text>
+            <Text style={styles.modalBody}>
+              The trip will see the last position this phone already shared, with its age. Nothing new is
+              collected and nothing runs in the background. The alert clears on its own after 24 hours, or as
+              soon as the phone shares again.
+            </Text>
+            <PrimaryButton
+              disabled={lostBusy}
+              label={lostBusy ? 'Reporting…' : 'Report lost'}
+              loading={lostBusy}
+              onPress={() => void reportLost()}
+              testID="live-location-lost-confirm"
+            />
+            <PrimaryButton
+              label="Cancel"
+              onPress={() => setLostTargetId(null)}
+              testID="live-location-lost-cancel"
+              variant="ghost"
+            />
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -693,4 +1279,142 @@ const styles = StyleSheet.create({
   statusDotLive: { backgroundColor: colors.success },
   statusDotOff: { backgroundColor: colors.subtle },
   footer: { color: colors.subtle, fontSize: 11, lineHeight: 16, textAlign: 'center' },
+  arrivalNotice: {
+    backgroundColor: colors.successSoft,
+    borderColor: '#A6F4C5',
+    borderRadius: radius.input,
+    borderWidth: 1,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  arrivalText: { color: colors.success, fontSize: 13, fontWeight: '700' },
+  sosAlert: {
+    backgroundColor: colors.destructiveSoft,
+    borderColor: colors.destructive,
+    borderRadius: radius.card,
+    borderWidth: 1,
+    gap: spacing.xs,
+    padding: spacing.md,
+  },
+  sosKicker: { color: colors.destructive, fontSize: 11, fontWeight: '900', letterSpacing: 1 },
+  sosTitle: { color: colors.ink, fontSize: 18, fontWeight: '900', letterSpacing: -0.3 },
+  sosBody: { color: '#7A271A', fontSize: 13, lineHeight: 19 },
+  sosNote: { color: colors.ink, fontSize: 13, fontStyle: 'italic', lineHeight: 19 },
+  sosAction: {
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    backgroundColor: colors.destructive,
+    borderRadius: radius.input,
+    justifyContent: 'center',
+    minHeight: 40,
+    paddingHorizontal: spacing.md,
+  },
+  sosActionLabel: { color: colors.onPrimary, fontSize: 13, fontWeight: '800' },
+  sosMine: {
+    backgroundColor: colors.warningSoft,
+    borderColor: '#FEC84B',
+    borderRadius: radius.card,
+    borderWidth: 1,
+    gap: spacing.xs,
+    padding: spacing.md,
+  },
+  sosTriggerCard: {
+    alignItems: 'center',
+    backgroundColor: colors.card,
+    borderColor: '#FDA29B',
+    borderRadius: radius.card,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: spacing.md,
+    padding: spacing.md,
+    ...shadow.card,
+  },
+  sosTriggerText: { flex: 1, gap: 2 },
+  sosTriggerTitle: { color: colors.foreground, fontSize: 16, fontWeight: '800' },
+  sosTriggerBody: { color: colors.mutedForeground, fontSize: 12, lineHeight: 17 },
+  sosButton: {
+    alignItems: 'center',
+    backgroundColor: colors.destructive,
+    borderRadius: radius.pill,
+    height: 62,
+    justifyContent: 'center',
+    width: 62,
+    ...shadow.card,
+  },
+  sosButtonText: { color: colors.onPrimary, fontSize: 17, fontWeight: '900', letterSpacing: 0.5 },
+  alertList: { gap: spacing.sm },
+  alertRow: {
+    alignItems: 'center',
+    backgroundColor: colors.warningSoft,
+    borderColor: '#FEC84B',
+    borderRadius: radius.input,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: spacing.sm,
+    padding: spacing.sm,
+  },
+  alertBadge: {
+    alignItems: 'center',
+    backgroundColor: colors.accent,
+    borderRadius: radius.pill,
+    height: 28,
+    justifyContent: 'center',
+    width: 28,
+  },
+  alertBadgeText: { color: colors.ink, fontSize: 15, fontWeight: '900' },
+  alertText: { flex: 1, gap: 1 },
+  alertTitle: { color: colors.foreground, fontSize: 13, fontWeight: '800' },
+  alertBody: { color: colors.gold, fontSize: 11, lineHeight: 16 },
+  memberSos: { color: colors.destructive, fontSize: 11, fontWeight: '900' },
+  memberLost: { color: colors.gold, fontSize: 11, fontWeight: '800' },
+  lostAlert: {
+    backgroundColor: colors.warningSoft,
+    borderColor: '#FEC84B',
+    borderRadius: radius.card,
+    borderWidth: 1,
+    gap: spacing.xs,
+    padding: spacing.md,
+  },
+  lostKicker: { color: colors.gold, fontSize: 11, fontWeight: '900', letterSpacing: 1 },
+  lostTitle: { color: colors.ink, fontSize: 18, fontWeight: '900', letterSpacing: -0.3 },
+  lostBody: { color: '#7A2E0E', fontSize: 13, lineHeight: 19 },
+  lostMeta: { color: colors.gold, fontSize: 11, fontWeight: '700' },
+  lostActions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginTop: spacing.xs },
+  lostAction: {
+    alignItems: 'center',
+    backgroundColor: colors.card,
+    borderColor: '#FEC84B',
+    borderRadius: radius.input,
+    borderWidth: 1,
+    justifyContent: 'center',
+    minHeight: 38,
+    paddingHorizontal: spacing.md,
+  },
+  lostActionLabel: { color: colors.gold, fontSize: 12, fontWeight: '800' },
+  lostClear: {
+    alignItems: 'center',
+    backgroundColor: colors.success,
+    borderRadius: radius.input,
+    justifyContent: 'center',
+    minHeight: 38,
+    paddingHorizontal: spacing.md,
+  },
+  lostClearLabel: { color: colors.onPrimary, fontSize: 12, fontWeight: '800' },
+  modalBackdrop: {
+    alignItems: 'center',
+    backgroundColor: colors.overlay,
+    flex: 1,
+    justifyContent: 'center',
+    padding: spacing.lg,
+  },
+  modalCard: {
+    backgroundColor: colors.card,
+    borderRadius: radius.sheet,
+    gap: spacing.md,
+    padding: spacing.lg,
+    width: '100%',
+    ...shadow.raised,
+  },
+  modalTitle: { color: colors.foreground, fontSize: 22, fontWeight: '800', letterSpacing: -0.3 },
+  modalBody: { color: colors.mutedForeground, fontSize: 14, lineHeight: 21 },
 });

@@ -35,7 +35,11 @@ import {
   getTripReport,
 } from '../controllers/reportController.js';
 import {
+  clearLostPhone,
   listTripLocations,
+  raiseTripSos,
+  reportLostPhone,
+  resolveTripSos,
   shareTripLocation,
   stopSharingTripLocation,
 } from '../controllers/locationController.js';
@@ -92,6 +96,10 @@ router.get('/:tripId/budgets', requireTripAccess(), asyncHandler(getTripBudgets)
 router.get('/:tripId/locations', requireTripAccess(), asyncHandler(listTripLocations));
 router.put('/:tripId/locations', requireTripAccess(), locationLimiter, asyncHandler(shareTripLocation));
 router.delete('/:tripId/locations', requireTripAccess(), asyncHandler(stopSharingTripLocation));
+router.post('/:tripId/locations/lost', requireTripAccess(), locationLimiter, asyncHandler(reportLostPhone));
+router.delete('/:tripId/locations/lost', requireTripAccess(), asyncHandler(clearLostPhone));
+router.post('/:tripId/sos', requireTripAccess(), locationLimiter, asyncHandler(raiseTripSos));
+router.delete('/:tripId/sos', requireTripAccess(), asyncHandler(resolveTripSos));
 router.post('/:tripId/budgets', requireTripAccess(['OWNER', 'ADMIN']), asyncHandler(setMemberBudget));
 router.patch('/:tripId/cash-manager', requireTripAccess(['OWNER', 'ADMIN']), asyncHandler(updateCashManager));
 router.get('/:tripId/events', requireTripAccess(), asyncHandler(streamTripEvents));

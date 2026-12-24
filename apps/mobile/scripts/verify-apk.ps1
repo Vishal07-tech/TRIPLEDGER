@@ -30,8 +30,10 @@ $label = ($badging | Select-String "application-label:" | Select-Object -First 1
 $package = ($badging | Select-String "^package: name=" | Select-Object -First 1).Line
 $sdk = ($badging | Select-String "sdkVersion:|targetSdkVersion:" | ForEach-Object { $_.Line.Trim() }) -join '; '
 
-Check 'Label is Sutrula Payanam' ($label -match "Sutrula Payanam") $label
+Check 'Label is Updated app with version' ($label -match "Updated app with version") $label
 Check 'Package id kept' ($package -match "com\.tripledger\.mobile") $package
+Check 'Version bumped to 1.1.0' ($badging -join "`n" -match "versionName='1\.1\.0'") ''
+Check 'Version code bumped to 2' ($badging -join "`n" -match "versionCode='2'") ''
 Write-Host "SDK: $sdk"
 Write-Host ''
 
@@ -52,7 +54,13 @@ if ($manifestText -match 'usesCleartextTraffic') {
 } else {
   Check 'Cleartext traffic not enabled' $true '(attribute absent => platform default false)'
 }
-Check 'Round icon present' ([bool]($badging -match 'round-icon')) ''
+Check 'Round icon declared' ([bool]($manifestText -match 'roundIcon')) ''
+
+$iconPath = [regex]::Match(($badging -join "`n"), "application: label=.* icon='([^']+)'").Groups[1].Value
+if ($iconPath) {
+  $iconTree = (& $aapt dump xmltree $Apk $iconPath 2>&1) -join "`n"
+  Check 'Adaptive launcher icon' ([bool]($iconTree -match 'adaptive-icon')) $iconPath
+}
 Write-Host ''
 
 # Inspect the bundled JS to prove the release points at production HTTPS.
@@ -72,7 +80,13 @@ try {
   Check 'Bundle loads OSM tiles' ($bundle.Contains('tile.openstreetmap.org')) ''
   Check 'Bundle contains Live location copy' ($bundle.Contains('Share my location')) ''
   Check 'Bundle contains welcome tour' ($bundle.Contains('Your trips, all in one place')) ''
-  Check 'Bundle has new app name' ($bundle.Contains('Sutrula Payanam')) ''
+  Check 'Bundle contains SOS flow' ($bundle.Contains('Send an SOS to this trip?')) ''
+  Check 'Bundle contains distance alerts' ($bundle.Contains('Distance alerts')) ''
+  Check 'Bundle contains lost-phone flow' ($bundle.Contains('Lost phone')) ''
+  Check 'Bundle has new app name' ($bundle.Contains('Updated app with version')) ''
+  Check 'Bundle shows all transactions publicly' ($bundle.Contains('All transactions')) ''
+  Check 'Bundle shows private total spent' ($bundle.Contains('Only you can see this total')) ''
+  Check 'Bundle shows SOS and lost-phone alerts' ($bundle.Contains('SOS_ALERT')) ''
   Check 'No LAN IP baked in' (-not ($bundle -match 'https?://(192\.168|10\.|172\.(1[6-9]|2\d|3[01]))\.')) ''
 } finally {
   Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue

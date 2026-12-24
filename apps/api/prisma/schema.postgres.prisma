@@ -5,7 +5,7 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url               = env("DATABASE_URL")
+  url      = env("DATABASE_URL")
 }
 
 enum UserRole {
@@ -87,6 +87,8 @@ enum NotificationType {
   PAYMENT_DISPUTE_RESOLVED
   PAYMENT_REFUNDED
   TRIP_CLOSED
+  SOS_ALERT
+  LOST_PHONE_REPORTED
 }
 
 model User {
@@ -535,15 +537,22 @@ model OutboxEvent {
 }
 
 model MemberLocation {
-  id             String   @id @default(uuid())
-  tripId         String
-  userId         String
-  latitude       Decimal  @db.Decimal(9, 6)
-  longitude      Decimal  @db.Decimal(9, 6)
-  accuracyMeters Int?
-  capturedAt     DateTime @default(now())
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id               String    @id @default(uuid())
+  tripId           String
+  userId           String
+  latitude         Decimal   @db.Decimal(9, 6)
+  longitude        Decimal   @db.Decimal(9, 6)
+  accuracyMeters   Int?
+  capturedAt       DateTime  @default(now())
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  sosAt            DateTime?
+  sosNote          String?   @db.VarChar(200)
+  sharingStoppedAt DateTime?
+  keepUntil        DateTime?
+  lostAt           DateTime?
+  lostByUserId     String?
+  lostNote         String?   @db.VarChar(160)
 
   trip Trip @relation(fields: [tripId], references: [id], onDelete: Cascade)
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)

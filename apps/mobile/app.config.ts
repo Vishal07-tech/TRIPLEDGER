@@ -2,9 +2,9 @@ const cream = '#FFF7ED';
 
 export default {
   expo: {
-    name: 'Sutrula Payanam',
+    name: 'Updated app with version',
     slug: 'tripledger-mobile',
-    version: '1.0.0',
+    version: '1.1.0',
     orientation: 'portrait',
     userInterfaceStyle: 'light',
     icon: './assets/icon.png',

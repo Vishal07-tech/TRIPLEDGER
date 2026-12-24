@@ -218,7 +218,7 @@ export function TripMap({ pins, height = 240, selectedId, onSelect }: Props) {
           ref={webviewRef}
           allowFileAccess={false}
           allowUniversalAccessFromFileURLs={false}
-          applicationNameForUserAgent="SutrulaPayanam/1.0"
+          applicationNameForUserAgent="TripLedger/1.0"
           domStorageEnabled={false}
           javaScriptCanOpenWindowsAutomatically={false}
           mediaPlaybackRequiresUserAction

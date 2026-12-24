@@ -134,10 +134,20 @@ export type TripLocationMember = {
   fullName: string;
   isActive: boolean;
   isSharing: boolean;
+  /** Sharing stopped, but the last spot is kept on purpose for a while. */
+  isRetained: boolean;
   latitude: number | null;
   longitude: number | null;
   accuracyMeters: number | null;
+  /** When the phone itself recorded the position. */
+  lastSeenAt: string | null;
+  keepUntil: string | null;
   updatedAt: string | null;
+  sosAt: string | null;
+  sosNote: string | null;
+  lostAt: string | null;
+  lostByUserId: string | null;
+  lostNote: string | null;
 };
 
 export type TripLocations = {
@@ -150,6 +160,47 @@ export type ShareLocationInput = {
   longitude: number;
   accuracyMeters?: number;
   capturedAt?: string;
+};
+
+export type RaiseSosInput = {
+  latitude?: number;
+  longitude?: number;
+  note?: string;
+};
+
+export type ReportLostInput = {
+  /** Defaults to the caller when omitted. */
+  userId?: string;
+  note?: string;
+};
+
+export type TripNotificationType =
+  | 'SOS_ALERT'
+  | 'LOST_PHONE_REPORTED'
+  | 'MEMBER_JOINED'
+  | 'EXPENSE_CREATED'
+  | 'EXPENSE_UPDATED'
+  | 'PAYMENT_CONFIRMED'
+  | 'SETTLEMENT_DISPUTED'
+  | 'PAYMENT_DISPUTE_RESOLVED'
+  | 'PAYMENT_REFUNDED'
+  | 'TRIP_CLOSED';
+
+export type TripNotification = {
+  id: string;
+  type: TripNotificationType;
+  title: string;
+  message: string;
+  metadata: unknown;
+  isRead: boolean;
+  resolvedAt: string | null;
+  createdAt: string;
+};
+
+export type TripNotificationsPage = {
+  notifications: TripNotification[];
+  unreadCount: number;
+  nextCursor: string | null;
 };
 
 export type CreateExpenseInput = {

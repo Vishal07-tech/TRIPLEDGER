@@ -3,6 +3,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useAuth } from '../auth/AuthContext';
+import { EmergencyAlertsWatcher } from '../components/EmergencyAlertsWatcher';
 import LoginScreen from '../screens/auth/LoginScreen';
 import RegisterScreen from '../screens/auth/RegisterScreen';
 import HomeScreen from '../screens/home/HomeScreen';
@@ -39,7 +40,9 @@ export default function RootNavigator() {
   if (status === 'restoring') return <LoadingScreen />;
   if (status === 'error') return <RestoreErrorScreen onRetry={() => void restoreSession()} />;
   return (
-    <NavigationContainer>
+    <>
+      {status === 'authenticated' ? <EmergencyAlertsWatcher /> : null}
+      <NavigationContainer>
       {status === 'unauthenticated' ? (
         <AuthStack.Navigator initialRouteName="Login" screenOptions={{ headerShown: false, animation: 'fade_from_bottom' }}>
           <AuthStack.Screen name="Login" component={LoginScreen} />
@@ -65,7 +68,8 @@ export default function RootNavigator() {
           />
         </AppStack.Navigator>
       ) : null}
-    </NavigationContainer>
+      </NavigationContainer>
+    </>
   );
 }
 

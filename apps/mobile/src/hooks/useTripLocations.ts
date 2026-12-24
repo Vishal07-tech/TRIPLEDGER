@@ -7,7 +7,8 @@ export const tripLocationsQueryKey = (tripId: string) => ['trips', tripId, 'loca
 
 /**
  * Refreshes on a short interval so the list behaves like a live view while the
- * location screen is open, and stops as soon as that screen unmounts.
+ * location screen is open, and stops as soon as that screen unmounts. The
+ * location screen asks for 5 s; the default stays conservative for safety.
  */
 export function useTripLocations(
   tripId: string,

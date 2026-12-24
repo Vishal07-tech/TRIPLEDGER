@@ -12,12 +12,12 @@ export function AuthLayout({ children, subtitle }: PropsWithChildren<{ subtitle:
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
           <FadeIn style={styles.brandRow}>
             <Image
-              accessibilityLabel="Sutrula Payanam logo"
+              accessibilityLabel="Updated app with version logo"
               source={require('../../assets/icon.png')}
               style={styles.brandLogo}
             />
             <View style={styles.brandText}>
-              <Text style={styles.brandName}>SUTRULA PAYANAM</Text>
+              <Text style={styles.brandName}>Updated app with version</Text>
               <Text style={styles.brandCaption}>Travel together, stay clear.</Text>
             </View>
           </FadeIn>
@@ -30,7 +30,7 @@ export function AuthLayout({ children, subtitle }: PropsWithChildren<{ subtitle:
           </FadeIn>
           <FadeIn delay={160}>
             <Text style={styles.footer}>
-              Your account and trip access are protected by the Sutrula Payanam server.
+              Your account and trip access are protected by the Updated app with version server.
             </Text>
           </FadeIn>
         </ScrollView>

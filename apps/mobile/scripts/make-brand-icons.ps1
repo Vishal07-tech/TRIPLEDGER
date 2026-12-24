@@ -13,7 +13,7 @@ $assets = Join-Path $root 'assets'
 $res = Join-Path $root 'android\app\src\main\res'
 
 if (-not $Source) {
-  $candidates = @('sutrula-logo.png', 'sutrula-logo.jpg', 'logo.png', 'logo.jpg') |
+  $candidates = @('tripledger-logo.png', 'tripledger-logo.jpg', 'logo.png', 'logo.jpg') |
     ForEach-Object { Join-Path (Split-Path -Parent $root) $_ }
   $candidates += @(
     (Join-Path $assets 'icon-source.png'),
@@ -24,7 +24,7 @@ if (-not $Source) {
 }
 
 if (-not $Source -or -not (Test-Path $Source)) {
-  throw 'No logo source found. Save the image as D:\TRIP APP\sutrula-logo.png and run again.'
+  throw 'No logo source found. Save the image as D:\TRIP APP\tripledger-logo.png and run again.'
 }
 
 Write-Host "Source: $Source"

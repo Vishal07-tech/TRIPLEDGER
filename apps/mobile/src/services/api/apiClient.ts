@@ -104,7 +104,7 @@ export class ApiClient {
       if (error instanceof ApiError) throw error;
       if (timedOut) throw new ApiError('The request timed out. Check your connection and try again.', 0, 'timeout');
       if (externalSignal?.aborted) throw error;
-      throw new ApiError('Could not reach Sutrula Payanam. Check your connection and try again.', 0, 'network');
+      throw new ApiError('Could not reach TripLedger. Check your connection and try again.', 0, 'network');
     } finally {
       clearTimeout(timeout);
       externalSignal?.removeEventListener('abort', abortFromCaller);

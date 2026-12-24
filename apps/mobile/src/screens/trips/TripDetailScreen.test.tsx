@@ -535,14 +535,17 @@ describe('Trip detail screen', () => {
     renderScreen();
 
     expect(await screen.findByTestId('trip-group-total')).toHaveTextContent('₹1,500.50');
-    // The other member's personal report never appears in my view.
-    expect(screen.queryByText('Private spa')).toBeNull();
+    // Every transaction is public, including another member's personal report.
+    expect(screen.getByText('All transactions')).toBeTruthy();
+    expect(screen.getByText('Private spa')).toBeTruthy();
+    // Only my own payments count towards the private total on my phone.
+    expect(screen.getByTestId('trip-my-total-spent')).toHaveTextContent('₹1,000.00');
     // Every member's group spend is listed, with who paid.
     expect(within(screen.getByTestId('trip-expense-expense-2')).getByText(/Blake Chen/)).toBeTruthy();
     expect(screen.getByText(/2 group expenses/)).toBeTruthy();
   });
 
-  it('lists my personal reports separately without inflating the group total', async () => {
+  it('shows every personal transaction publicly while keeping my total spent private', async () => {
     mockedGetTrip.mockResolvedValue(makeTrip({ members: twoMembers() }));
     mockedListExpenses.mockResolvedValue([
       makeExpense(),
@@ -581,9 +584,13 @@ describe('Trip detail screen', () => {
     renderScreen();
 
     expect(await screen.findByTestId('trip-group-total')).toHaveTextContent('₹1,000.00');
-    expect(screen.getByText('Your personal reports')).toBeTruthy();
+    expect(screen.getByText('All transactions')).toBeTruthy();
     expect(screen.getByText('My coffee')).toBeTruthy();
-    expect(screen.queryByText('Their souvenir')).toBeNull();
+    expect(screen.getByText('Their souvenir')).toBeTruthy();
+    expect(screen.queryByText('Your personal reports')).toBeNull();
+    // Alex paid 1000 for dinner and 500 for their own coffee; Blake's 300 is not Alex's spend.
+    expect(screen.getByTestId('trip-my-total-spent')).toHaveTextContent('₹1,500.00');
+    expect(screen.getByText(/Only you can see this total/)).toBeTruthy();
   });
 
   it('shows your group share and member balances', async () => {
@@ -616,8 +623,50 @@ describe('Trip detail screen', () => {
 
     expect(await screen.findByText('₹500.00')).toBeTruthy(); // your group share
     expect(screen.getByText('Balances')).toBeTruthy();
-    expect(screen.getByText('gets back ₹250.00')).toBeTruthy();
+    expect(screen.getByText('is owed ₹250.00')).toBeTruthy();
     expect(screen.getByText('owes ₹250.00')).toBeTruthy();
+    // I am owed, so nobody needs my payment and Blake pays me.
+    expect(screen.getByTestId('settle-receive-user-2')).toHaveTextContent('Blake Chen → You ₹250.00');
+    expect(screen.getByText('You do not need to pay anyone.')).toBeTruthy();
+    // The full settlement list is public and uses X → Y amount wording.
+    expect(screen.getByTestId('settle-transfer-user-2-user-1')).toHaveTextContent(
+      'Blake Chen → Alex Morgan ₹250.00',
+    );
+  });
+
+  it('shows who I must pay in the X → Y format', async () => {
+    mockedGetTrip.mockResolvedValue(makeTrip({ members: twoMembers() }));
+    mockedListExpenses.mockResolvedValue([makeExpense()]);
+    mockedGetTripBalances.mockResolvedValue({
+      currency: 'INR',
+      totalExpenses: '1000.00',
+      members: [
+        {
+          userId: 'user-1',
+          fullName: 'Alex Morgan',
+          isActive: true,
+          recordedAdvances: '0.00',
+          responsibility: '500.00',
+          netBalance: '-250.00',
+        },
+        {
+          userId: 'user-2',
+          fullName: 'Blake Chen',
+          isActive: true,
+          recordedAdvances: '1000.00',
+          responsibility: '500.00',
+          netBalance: '250.00',
+        },
+      ],
+    });
+
+    renderScreen();
+
+    expect(await screen.findByTestId('settle-pay-user-2')).toHaveTextContent('You → Blake Chen ₹250.00');
+    expect(screen.getByText('No one needs to pay you.')).toBeTruthy();
+    expect(screen.getByTestId('settle-transfer-user-1-user-2')).toHaveTextContent(
+      'Alex Morgan → Blake Chen ₹250.00',
+    );
   });
 
   it('shares the trip code from the detail screen', async () => {
